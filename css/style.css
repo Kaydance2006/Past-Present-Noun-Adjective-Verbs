@@ -265,3 +265,4 @@ button:focus-visible { outline: 4px solid var(--blue); outline-offset: 2px; }
   .choices { gap: 9px; } .choice { min-height: 78px; } .choices.ch-num { grid-template-columns: repeat(2, 1fr); } .adv-text b { font-size: 22px; } .pair-fb { grid-template-columns: 1fr; }
   .icon-btn { width: 38px; height: 38px; } .hud-right { gap: 2px; }
 }
+.row-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }

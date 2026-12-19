@@ -125,16 +125,28 @@ const App = {
 
     /* sound */
     const rate = h('input', { type: 'range', min: 0.5, max: 1.1, step: 0.05, value: S.rate, oninput: e => { S.rate = parseFloat(e.target.value); Store.save(); $('#rate-lbl').textContent = S.rate.toFixed(2) + '×'; } });
-    const vs = Speech.voices.length ? h('select', { onchange: e => { S.voiceName = e.target.value; Store.save(); Speech.choose(); Speech.speak('こんにちは、げんきですか'); } }, Speech.voices.map(v => h('option', { value: v.name, selected: (Speech.voice && Speech.voice.name === v.name) ? true : null }, v.name))) : null;
+    const vs = Speech.voices.length ? h('select', { onchange: e => { S.voiceName = e.target.value; Store.save(); Speech.choose(); Speech.speak('こんにちは'); } }, Speech.voices.map(v => h('option', { value: v.name, selected: (Speech.voice && Speech.voice.name === v.name) ? true : null }, v.name))) : null;
+    const recOk = Clips.ok;
+    const mode = h('select', { onchange: e => { S.voiceMode = e.target.value; Store.save(); Speech.speak('こんにちは'); } },
+      h('option', { value: 'recorded', selected: S.voiceMode !== 'device' ? true : null }, 'Built-in game voice (works everywhere)'),
+      h('option', { value: 'device', selected: S.voiceMode === 'device' ? true : null }, 'My device’s own Japanese voice'));
+    const status = h('p', { class: 'note', id: 'audio-status' }, recOk ? '⏳ Checking the sound…' : '⚠️ The sound files did not load.');
     sec.append(card('🔊 Sounds',
       sw('🔔 Sound effects', 'sfx', 'Dings, whooshes and cheers'),
       sw('🎵 Background music', 'music', 'Soft Japanese-style tune'),
       sw('🗣️ Japanese voice', 'voice', 'Reads words & sentences out loud'),
       sw('▶️ Auto-play sound in questions', 'autoplay', 'Plays the word when a question opens'),
-      h('label', { class: 'name-row' }, h('span', {}, 'Voice speed ', h('b', { id: 'rate-lbl' }, S.rate.toFixed(2) + '×')), rate),
-      vs ? h('label', { class: 'name-row' }, h('span', {}, 'Voice'), vs) : null,
-      h('button', { class: 'btn', onclick: () => Speech.speak('こんにちは。にほんごをべんきょうしましょう') }, '▶️ Test the voice'),
-      h('p', { class: 'note' }, Speech.ok ? `✅ Japanese voice found: ${Speech.voice ? Speech.voice.name : ''}` : (Speech.supported ? '⚠️ No Japanese voice found yet. Chrome, Edge and Safari (iPhone, iPad, Mac, Android, Windows) usually have one. You can add a Japanese voice in your device’s language or accessibility settings.' : '⚠️ This browser cannot speak. Try Chrome, Edge or Safari.'))));
+      recOk ? h('label', { class: 'name-row' }, h('span', {}, 'Voice source'), mode) : null,
+      S.voiceMode === 'device' || !recOk ? h('label', { class: 'name-row' }, h('span', {}, 'Device voice speed ', h('b', { id: 'rate-lbl' }, S.rate.toFixed(2) + '×')), rate) : null,
+      S.voiceMode === 'device' && vs ? h('label', { class: 'name-row' }, h('span', {}, 'Device voice'), vs) : null,
+      h('div', { class: 'row-btns' },
+        h('button', { class: 'btn', onclick: () => { Sfx.ensure(); Sfx.play('correct'); } }, '🔔 Test sound effect'),
+        h('button', { class: 'btn', onclick: () => Speech.speak('こんにちは') }, '▶️ Test the voice'),
+        h('button', { class: 'btn', onclick: () => Speech.speak('にほんご', { slow: true }) }, '🐢 Slow')),
+      status,
+      h('p', { class: 'note' }, '📱 No sound on an iPhone or iPad? Switch off Silent mode (the little side switch) and turn the volume up.')));
+    if (recOk) Clips.load('core').then(() => { const n = $('#audio-status'); if (n) n.textContent = '✅ Built-in Japanese voice is ready.'; })
+      .catch(e => { const n = $('#audio-status'); if (n) n.textContent = '⚠️ Could not load the voice file (' + (Clips.failed.core || e) + '). Use “My device’s own Japanese voice” instead.'; });
 
     /* kana sets */
     sec.append(card('🈁 Which kana for Kana Dojo & Write It?',
@@ -182,9 +194,10 @@ const App = {
     this.go('home');
   },
   init() {
+    if (Clips.ok && Sfx.init()) Clips.load('core').then(() => Clips.preload()).catch(() => { });
     const bg = $('#bg');
     for (let i = 0; i < 12; i++) bg.append(h('span', { class: 'petal', style: { left: (i * 8.5 + rnd(6)) + '%', animationDelay: (-rnd(14)) + 's', animationDuration: (12 + rnd(10)) + 's', fontSize: (14 + rnd(14)) + 'px' } }, '🌸'));
-    addEventListener('pointerdown', function first() { Sfx.ensure(); Music.sync(); removeEventListener('pointerdown', first); }, { once: true });
+    addEventListener('pointerdown', function first() { Sfx.ensure(); Music.sync(); if (Clips.ok) Clips.preload(); removeEventListener('pointerdown', first); }, { once: true });
     document.fonts && document.fonts.load('500 40px "Zen Maru Gothic"', 'あ').catch(() => { });
     this.go('home');
     if (!Store.data.welcomed) this.welcome();

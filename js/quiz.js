@@ -226,7 +226,7 @@ function mkSentence(o) {
   o.jp = o.chunks.map(c => c.jp).join(' ');
   o.rm = o.chunks.map(c => c.rm).join(' ');
   o.key = 'sq:' + o.chunks.map(c => c.jp).join('|');
-  o.speakText = o.chunks.map(c => c.jp).join('');
+  o.speakText = o.chunks.map(c => c.jp).join(' ');
   return o;
 }
 const withTime = (t, text) => cap(text) + ' ' + timeOf(t).en + '.';

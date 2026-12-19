@@ -38,7 +38,7 @@ const Store = {
   defaults() {
     return {
       name: '', avatar: '🦊', xp: 0, stars: 0, streak: 0, lastDay: '', days: 0, welcomed: false,
-      settings: { kana: true, romaji: true, english: true, sfx: true, music: true, voice: true, autoplay: true, rate: 0.85, voiceName: '', subject: 'all', kanaGroups: ['k1'] },
+      settings: { kana: true, romaji: true, english: true, sfx: true, music: true, voice: true, autoplay: true, voiceMode: 'recorded', rate: 0.85, voiceName: '', subject: 'all', kanaGroups: ['k1'] },
       mastery: {}, seen: {}, badges: {},
       stats: { answered: 0, correct: 0, games: 0, perfect: 0, bestCombo: 0, byType: {} },
     };
@@ -95,16 +95,25 @@ function weightedPick(items, keyFn) {
 /* ---------------- Sound effects (WebAudio, no files needed) ---------------- */
 const Sfx = {
   ctx: null, master: null, musicGain: null,
+  init() {
+    if (this.ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      this.ctx = new AC();
+      this.master = this.ctx.createGain(); this.master.gain.value = 0.9; this.master.connect(this.ctx.destination);
+      this.musicGain = this.ctx.createGain(); this.musicGain.gain.value = 0.5; this.musicGain.connect(this.master);
+    } catch (e) { return false; }
+    return true;
+  },
+  /* iPhone/iPad mute WebAudio when the silent switch is on; a looping silent <audio> makes it count as "media" */
+  unlockIOS() {
+    if (this._ios) return; this._ios = true;
+    try { const a = new Audio(silentWavUrl()); a.loop = true; a.setAttribute('playsinline', ''); const pr = a.play(); if (pr && pr.catch) pr.catch(() => { this._ios = false; }); this._silent = a; } catch (e) { /* ok */ }
+  },
   ensure() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return false;
-      try {
-        this.ctx = new AC();
-        this.master = this.ctx.createGain(); this.master.gain.value = 0.9; this.master.connect(this.ctx.destination);
-        this.musicGain = this.ctx.createGain(); this.musicGain.gain.value = 0.5; this.musicGain.connect(this.master);
-      } catch (e) { return false; }
-    }
+    this.unlockIOS();
+    if (!this.init()) return false;
     if (this.ctx.state === 'suspended') this.ctx.resume();
     return true;
   },
@@ -164,7 +173,55 @@ const Music = {
   sync() { if (Store.s.music) this.start(); else this.stop(); },
 };
 
-/* ---------------- Japanese voice (text-to-speech built into the device) ---------------- */
+/* ---------------- Recorded Japanese voice (ships with the game, works on every device) ---------------- */
+function silentWavUrl() {
+  const n = 800, b = new ArrayBuffer(44 + n), v = new DataView(b), w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+const Clips = {
+  banks: {}, loading: {}, failed: {}, active: [], token: 0, gain: null,
+  get ok() { return typeof AUDIO_INDEX !== 'undefined'; },
+  lookup(part, slow) { const I = AUDIO_INDEX; part = ({ 'づ': 'ず', 'ぢ': 'じ' })[part] || part; return (slow && I.slow[part]) || I.clips[part] || null; },
+  parts(text) { return String(text).replace(/[。、！？!?,.]/g, ' ').split(/\s+/).filter(Boolean); },
+  can(text) { return this.ok && this.parts(text).length > 0 && this.parts(text).every(p => this.lookup(p)); },
+  load(bank) {
+    if (this.banks[bank]) return Promise.resolve(this.banks[bank]);
+    if (this.loading[bank]) return this.loading[bank];
+    if (!Sfx.init()) return Promise.reject(new Error('no audio'));
+    this.loading[bank] = fetch('audio/' + bank + '.mp3').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then(ab => new Promise((res, rej) => Sfx.ctx.decodeAudioData(ab, res, rej)))
+      .then(buf => { this.banks[bank] = buf; return buf; })
+      .catch(e => { delete this.loading[bank]; this.failed[bank] = String(e && e.message || e); throw e; });
+    return this.loading[bank];
+  },
+  preload() { return this.load('core').then(() => this.load('chunks')).then(() => this.load('lab')).then(() => this.load('forms')).catch(() => { }); },
+  stop() { this.token++; this.active.forEach(s => { try { s.stop(); } catch (e) { /* ended */ } }); this.active = []; },
+  async play(text, slow) {
+    const parts = this.parts(text), token = ++this.token;
+    this.active.forEach(s => { try { s.stop(); } catch (e) { /* ended */ } }); this.active = [];
+    const slots = parts.map(p => this.lookup(p, slow));
+    const need = [...new Set(slots.map(x => x[0]))];
+    const bufs = await Promise.all(need.map(b => this.load(b)));
+    if (token !== this.token) return;                       // a newer sound took over
+    const bank = {}; need.forEach((b, i) => bank[b] = bufs[i]);
+    const c = Sfx.ctx; Sfx.ensure();
+    if (!this.gain) { this.gain = c.createGain(); this.gain.gain.value = 1.35; this.gain.connect(Sfx.master); }
+    let t = c.currentTime + 0.03;
+    const gap = slow ? (parts.length > 1 ? 0.55 : 0) : 0.07;
+    slots.forEach(([b, start, dur]) => {
+      const src = c.createBufferSource(); src.buffer = bank[b]; src.connect(this.gain);
+      const from = Math.max(0, start - 0.03), len = dur + 0.07;
+      src.start(t, from, len); this.active.push(src); t += dur + gap;
+    });
+    const ms = (t - c.currentTime) * 1000;
+    return new Promise(res => setTimeout(() => res(), Math.max(0, ms)));
+  },
+};
+
+/* ---------------- Speech: recorded voice first, the device's own voice as a backup ---------------- */
 const Speech = {
   supported: 'speechSynthesis' in window,
   voices: [], voice: null, warned: false, current: null,
@@ -185,12 +242,22 @@ const Speech = {
     this.voice = v;
   },
   get ok() { return this.supported && this.voices.length > 0; },
-  /* speak Japanese; resolves when finished (or soon after if the device is silent) */
   speak(text, opts = {}) {
-    if (!Store.s.voice || !this.supported || !text) return Promise.resolve();
+    if (!Store.s.voice || !text) return Promise.resolve();
+    text = String(text).trim();
+    if (/^[っッー]+$/.test(text)) return Promise.resolve();     // a silent beat has no sound of its own
     Sfx.ensure();
+    this.stop();
+    if (Store.s.voiceMode !== 'device' && Clips.can(text)) {
+      return Clips.play(text, opts.slow).catch(() => this.tts(text, opts));
+    }
+    return this.tts(text, opts);
+  },
+  tts(text, opts = {}) {
+    text = text.replace(/\s+/g, '');
+    if (!this.supported) return Promise.resolve();
     if (!this.voices.length) { this.init(); }
-    if (!this.ok && !this.warned) { this.warned = true; toast('🔇 This device has no Japanese voice yet. Try Chrome, Edge or Safari — or add one in your device’s speech settings.', 6000); }
+    if (!this.ok && !this.warned) { this.warned = true; toast('🔇 Could not play the sound. Turn your volume up, switch off silent mode, or try Chrome, Edge or Safari.', 6000); }
     return new Promise(res => {
       try {
         const busy = speechSynthesis.speaking || speechSynthesis.pending;
@@ -207,7 +274,7 @@ const Speech = {
       } catch (e) { res(); }
     });
   },
-  stop() { try { if (this.supported) speechSynthesis.cancel(); } catch (e) { /* ignore */ } },
+  stop() { Clips.stop(); try { if (this.supported) speechSynthesis.cancel(); } catch (e) { /* ignore */ } },
 };
 Speech.init();
 /* what to say for a particle on its own */
